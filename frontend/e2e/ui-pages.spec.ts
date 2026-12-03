@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
+	expectBackGoesUp,
 	expectCleanLayout,
 	expectIconFontLoaded,
 	expectNoStarvedText,
@@ -152,6 +153,10 @@ async function mockApi(page: Page): Promise<void> {
 /** Every screen in the route table (`routes.json`), not only those a test opens. */
 // The fixture scene's one room stands in for :room.
 for (const { route, url } of screens(routesFrom('e2e/routes.json'), { room: 'Kitchen' })) {
+	test(`back from ${route} as the first screen goes up`, async ({ page }) => {
+		await mockApi(page);
+		await expectBackGoesUp(page, url);
+	});
 	test(`${route} lays out cleanly @ phone width`, async ({ page }, testInfo) => {
 		await mockApi(page);
 		await page.goto(url);
