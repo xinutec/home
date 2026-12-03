@@ -17,7 +17,7 @@ android {
         // From Android 8 the system WebView is Chromium.
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = providers.gradleProperty("versionCode").map(String::toInt).getOrElse(1)
         versionName = "0.1"
     }
 
