@@ -71,40 +71,47 @@ export function surfacePoints(b: Body, within: THREE.Box3, spacing: number): THR
 	const pos = b.geometry.getAttribute('position');
 	const index = b.geometry.index;
 	const out: THREE.Vector3[] = [];
+	const keep = (v: THREE.Vector3): void => {
+		if (within.containsPoint(v)) out.push(v);
+	};
 	const tri = new THREE.Box3();
+	// Each corner is kept once, where it is made: a piece's corners are its parent's,
+	// and the pieces sharing one would each repeat it.
 	const split = (p: THREE.Vector3, q: THREE.Vector3, r: THREE.Vector3): void => {
 		tri.setFromPoints([p, q, r]);
 		if (!tri.intersectsBox(within)) return;
-		if (Math.max(p.distanceTo(q), q.distanceTo(r), r.distanceTo(p)) <= spacing) {
-			for (const v of [p, q, r, new THREE.Vector3().add(p).add(q).add(r).divideScalar(3)])
-				if (within.containsPoint(v)) out.push(v);
+		const [ab, bc, ca] = [p.distanceTo(q), q.distanceTo(r), r.distanceTo(p)];
+		if (Math.max(ab, bc, ca) <= spacing) {
+			keep(new THREE.Vector3().add(p).add(q).add(r).divideScalar(3));
 			return;
 		}
 		// Rotate so p→q is the longest side, then halve it.
-		const [ab, bc, ca] = [p.distanceTo(q), q.distanceTo(r), r.distanceTo(p)];
 		const [a, c, e] = ab >= bc && ab >= ca ? [p, q, r] : bc >= ca ? [q, r, p] : [r, p, q];
 		const mid = a.clone().lerp(c, 0.5);
+		keep(mid);
 		split(a, mid, e);
 		split(mid, c, e);
 	};
 	const count = index ? index.count / 3 : pos.count / 3;
 	for (let t = 0; t < count; t++) {
-		const [i, j, k] = [0, 1, 2].map((c) => (index ? index.getX(3 * t + c) : 3 * t + c));
-		split(
-			new THREE.Vector3().fromBufferAttribute(pos, i),
-			new THREE.Vector3().fromBufferAttribute(pos, j),
-			new THREE.Vector3().fromBufferAttribute(pos, k),
+		const [p, q, r] = [0, 1, 2].map((c) =>
+			new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(3 * t + c) : 3 * t + c),
 		);
+		tri.setFromPoints([p, q, r]);
+		if (!tri.intersectsBox(within)) continue;
+		[p, q, r].forEach(keep);
+		split(p, q, r);
 	}
 	return out;
 }
 
 /** How far `point` lies inside `b`: behind its surface at the nearest point, by its
- *  outward normal there, measured to that point; 0 outside or level with it. */
-export function depthInside(b: Body, point: THREE.Vector3): number {
+ *  outward normal there, measured to that point; 0 outside or level with it. With
+ *  `atLeast`, 0 for any depth up to it: the search stops at the first surface that near. */
+export function depthInside(b: Body, point: THREE.Vector3, atLeast = 0): number {
 	if (!b.hasInside) return 0;
-	const hit = b.bvh.closestPointToPoint(point);
-	if (!hit) return 0;
+	const hit = b.bvh.closestPointToPoint(point, undefined, atLeast);
+	if (!hit || hit.distance <= atLeast) return 0;
 	const away = point.clone().sub(hit.point);
 	const d = away.length();
 	if (d === 0) return 0;
@@ -157,7 +164,7 @@ export function penetration(a: Body, b: Body, tolerance = 0, any = false): numbe
 		const within = from.box.clone().intersect(deepRegion(into, tolerance));
 		if (within.isEmpty()) continue;
 		for (const pt of surfacePoints(from, within, spacing)) {
-			deepest = Math.max(deepest, depthInside(into, pt));
+			deepest = Math.max(deepest, depthInside(into, pt, Math.max(deepest, tolerance)));
 			if (any && deepest > tolerance) return deepest;
 		}
 	}
