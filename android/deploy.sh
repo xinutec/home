@@ -22,7 +22,7 @@ CANDIDATES=("${1:-}" "10.100.0.12:5555" "192.168.1.133:5555")
 for EP in "${CANDIDATES[@]}"; do
   [ -z "$EP" ] && continue
   [[ "$EP" == *:* ]] || EP="$EP:5555"
-  "$ADB" connect "$EP" 2>&1 | grep -qiE "connected|already" || continue
+  "$ADB" connect "$EP" 2>&1 | grep -iE "connected|already" >/dev/null || continue
   MODEL="$("$ADB" -s "$EP" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
   if [ "$MODEL" != "Pixel 9" ]; then
     echo "  skip $EP — reports model '$MODEL', not 'Pixel 9'." >&2
