@@ -17,3 +17,5 @@ tracer/target/
 
 # The last bake's raw sums, for e2e/bake.ts to bake only what changed since.
 .bake-cache/
+.kotlin/
+/result
