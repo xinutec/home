@@ -179,7 +179,9 @@
         "--no-warn-dirty",
         "--command",
         "pnpm",
-        "test"
+        "exec",
+        "vitest",
+        "run"
       ],
       "artifacts": [],
       "cwd": ".",
@@ -187,6 +189,7 @@
         "CI": "true"
       },
       "name": "backend tests (vitest)",
+      "report": "Vitest",
       "timeout_s": 1800
     },
     {
@@ -238,6 +241,7 @@
         "CI": "true"
       },
       "name": "frontend tests",
+      "report": "Ng",
       "timeout_s": 1800
     },
     {

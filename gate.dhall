@@ -83,7 +83,8 @@ in  { name = "home"
         }
       , G.Check::{
         , name = "backend tests (vitest)"
-        , argv = G.inDevShell [ "pnpm", "test" ]
+        , argv = G.inDevShell [ "pnpm", "exec", "vitest", "run" ]
+        , report = Some G.Report.Vitest
         , env = G.nonInteractive
         , timeout_s = 1800
         }
@@ -117,6 +118,7 @@ in  { name = "home"
         , name = "frontend tests"
         , cwd = "frontend"
         , argv = G.inDevShell [ "pnpm", "test" ]
+        , report = Some G.Report.Ng
         , env = G.nonInteractive
         , timeout_s = 1800
         }
