@@ -22,6 +22,8 @@ function committedBake(): string {
 }
 
 describe('scenes/house.bake', () => {
+	// The committed bake decoded and the whole house built against it: seconds,
+	// by design, so a limit of its own rather than vitest's 5 s.
 	it('fits the house as built: a bake that does not is dropped, and the page draws without its light', async () => {
 		const bytes = readFileSync(committedBake());
 		const map = await decodeLightmap(
@@ -35,5 +37,5 @@ describe('scenes/house.bake', () => {
 		const lit = litRoom(stage, scene, map.layout);
 		expect([lit.atlas.width, lit.atlas.height], 'its atlas').toEqual([map.width, map.height]);
 		expect(roomChecksum(lit), 'its geometry: bake again (frontend/e2e/bake.ts)').toBe(map.checksum);
-	});
+	}, 30_000);
 });
