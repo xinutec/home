@@ -9,9 +9,10 @@
 // After an edit it bakes only near what changed (the page's ?since): every chart
 // the last bake laid out keeps its place, and its light where nothing near it came
 // or went. It needs that bake's raw sums and the surfaces it saw, which each bake
-// leaves in .bake-cache/ (outside git), and the same light to bake by: the baker's and sky's code, the
-// scene's lights and the samples, as when they were summed. Else, or with --full,
-// it bakes the whole house, its atlas laid out afresh. --shut bakes the house with
+// leaves in .bake-cache/ (bake-cache.ts), and the same light to bake by: the code
+// that computes it (light-code.ts), the scene's lamps and panes and the samples, as
+// when they were summed. Else, or with --full, it bakes the whole house, its atlas
+// laid out afresh, and says why. --shut bakes the house with
 // every door shut and none opened, into .bake-cache/shut.bake: to measure its light
 // by, never the scene's bake, and the cache's sums are left as they were. --out
 // <dir> writes the bake and its cache there instead of scenes/ and .bake-cache/: a
@@ -22,12 +23,13 @@
 // scene or to how it is built: a bake for other geometry is never applied, and
 // the page then draws the room without it.
 import { chromium } from '@playwright/test';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import { HEADER } from '../src/app/features/house/bake-file.ts';
+import { dropOldStages, keepSums, md5, sumsOf } from './bake-cache.ts';
+import { codeOf } from './light-code.ts';
 
 const { values: args } = parseArgs({
 	options: {
@@ -50,10 +52,9 @@ const OUT = args.shut
 	: args.out
 		? join(args.out, 'house.bake')
 		: join(ROOT, 'scenes/house.bake');
-const md5 = (b: Buffer) => createHash('md5').update(b).digest('hex');
 // What the light is baked by, besides the charts an edit shows: changed, every
 // texel's light may have, and only a whole bake will do.
-const SRC = new URL('../src/app/features/house/', import.meta.url).pathname;
+const BAKER = new URL('../src/app/features/house/baker.ts', import.meta.url).pathname;
 // A lamp's lumens and colour are applied as the room is drawn: only what glows is baked.
 const scene = JSON.parse(readFileSync(SCENE, 'utf8')) as {
 	lights?: { id: string; piece: string; glows: string }[];
@@ -67,31 +68,23 @@ const panes = Object.entries(scene.materials ?? {})
 	.map(([key, m]) => [key, m.color, m.roughness, m.transmission])
 	.sort();
 const inputs = md5(
-	Buffer.concat([
-		readFileSync(join(SRC, 'baker.ts')),
-		readFileSync(join(SRC, 'sky.ts')),
-		Buffer.from(JSON.stringify({ lights, panes, samples: args.samples })),
-	]),
+	codeOf(BAKER, ['bakeLightmap', 'bakeProbes']) +
+		JSON.stringify({ lights, panes, samples: args.samples }),
 );
-// The last bake's raw sums, if they are this bake's base: for the committed bake,
-// by the same light, and with a layout to keep.
-const meta = existsSync(join(CACHE, 'house.json'))
-	? (JSON.parse(readFileSync(join(CACHE, 'house.json'), 'utf8')) as {
-			bake: string;
-			inputs: string;
-		})
-	: undefined;
 const previous = existsSync(OUT) ? readFileSync(OUT) : undefined;
-const since =
-	!args.full &&
-	!args.shut &&
-	!!previous &&
-	previous.readUInt32LE(28) > 0 &&
-	meta?.bake === md5(previous) &&
-	meta.inputs === inputs &&
-	existsSync(join(CACHE, 'house.raw.gz')) &&
-	existsSync(join(CACHE, 'house.surfaces.gz'));
-console.log(since ? 'baking only what changed since the last bake' : 'baking the whole house');
+/** What this bake starts from: the last one's sums; else why it is a whole one. */
+const base =
+	args.full || args.shut
+		? 'asked for'
+		: !previous || previous.readUInt32LE(28) === 0
+			? 'no bake to start from, or one without its layout'
+			: sumsOf(CACHE, previous, inputs);
+const since = typeof base !== 'string';
+console.log(
+	typeof base === 'string'
+		? `baking the whole house: ${base}`
+		: 'baking only what changed since the last bake',
+);
 // Each stage of the bake is kept as it finishes, so a run stopped partway (a job's
 // time limit, a sleep) is run again from where it was: under what makes this bake
 // this one (the light's inputs, the scene, the app that builds the house, the
@@ -100,6 +93,7 @@ const app = readdirSync(DIST)
 	.filter((f) => f.endsWith('.js'))
 	.sort()
 	.map((f) => readFileSync(join(DIST, f)));
+dropOldStages(join(CACHE, 'stages'));
 const STAGES = join(
 	CACHE,
 	'stages',
@@ -166,16 +160,14 @@ await ctx.route('**/api/house/bake', (route) =>
 		: route.fulfill({ status: 404, body: '' }),
 );
 await ctx.route('**/api/house/bake-tris', (route) =>
-	route.fulfill({
-		body: gunzipSync(readFileSync(join(CACHE, 'house.surfaces.gz'))),
-		contentType: 'application/octet-stream',
-	}),
+	typeof base === 'string'
+		? route.fulfill({ status: 404, body: '' })
+		: route.fulfill({ body: base.surfaces, contentType: 'application/octet-stream' }),
 );
 await ctx.route('**/api/house/bake-raw', (route) =>
-	route.fulfill({
-		body: gunzipSync(readFileSync(join(CACHE, 'house.raw.gz'))),
-		contentType: 'application/octet-stream',
-	}),
+	typeof base === 'string'
+		? route.fulfill({ status: 404, body: '' })
+		: route.fulfill({ body: base.raw, contentType: 'application/octet-stream' }),
 );
 const page = await ctx.newPage();
 page.on('console', (m) => {
@@ -305,13 +297,10 @@ const sums = await fetchBytes('houseRaw');
 const size = Buffer.alloc(8);
 size.writeUInt32LE(raw.readUInt32LE(8), 0);
 size.writeUInt32LE(raw.readUInt32LE(12), 4);
-mkdirSync(CACHE, { recursive: true });
-writeFileSync(join(CACHE, 'house.raw.gz'), gzipSync(Buffer.concat([size, sums]), { level: 1 }));
-writeFileSync(
-	join(CACHE, 'house.surfaces.gz'),
-	gzipSync(await fetchBytes('houseSurfaces'), { level: 1 }),
-);
-writeFileSync(join(CACHE, 'house.json'), JSON.stringify({ bake: md5(bytes), inputs }));
+keepSums(CACHE, bytes, inputs, {
+	raw: Buffer.concat([size, sums]),
+	surfaces: await fetchBytes('houseSurfaces'),
+});
 // Done: its stages are in it.
 rmSync(STAGES, { recursive: true, force: true });
 console.log(`${OUT}: ${(bytes.length / 1e6).toFixed(2)} MB, ${done}`);

@@ -7,7 +7,7 @@ import { Dynamics, loadRapier } from './dynamics';
 import { Joints, keptChanges } from './joints';
 import { MaterialLibrary } from './materials';
 import { mergeStatic } from './merge';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 
 const house = withModels(json as unknown as HouseScene);
 const SIDEBOARD = 'living-sideboard';

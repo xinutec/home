@@ -7,12 +7,20 @@ import {
 	SAH,
 } from 'three-mesh-bvh';
 
-import { NO_AREA } from './room-builder';
-import type { Lit } from './room-builder';
-import { GROUND, GROUND_ALBEDO, LAMP_BAKED_LUMENS, SKY, lampRadiance, paneGlow } from './sky';
+import { NO_AREA } from './triangles';
+import type { Lit } from './lit-room';
+import {
+	CLEAR_GLASS_ROUGHNESS,
+	GROUND,
+	GROUND_ALBEDO,
+	LAMP_BAKED_LUMENS,
+	SKY,
+	lampRadiance,
+	paneGlow,
+} from './sky';
 
-/** Glass this smooth passes light straight through; rougher glass diffuses it. */
-const CLEAR_GLASS_ROUGHNESS = 0.1;
+/** Diffuse bounces a path is followed for. */
+const BOUNCES = 4;
 
 /** Texels a row in the light textures. */
 const ROW = 1024;
@@ -22,7 +30,7 @@ const ROW = 1024;
  * surface covers, the irradiance there, path-traced on the GPU as the physical
  * reference is: an overcast sky outside, the frosted panes as the diffuse
  * daylight they let in, the clear ones as windows onto the sky, and up to
- * `bounces` diffuse bounces off every surface in its material's colour. RGB per
+ * BOUNCES diffuse bounces off every surface in its material's colour. RGB per
  * pixel, in the trace's units (the zenith's radiance is 1).
  *
  * At every bounce the light is sampled where it is, on a pane picked by its area
@@ -36,7 +44,6 @@ export async function bakeLightmap(
 	renderer: THREE.WebGLRenderer,
 	lit: Lit,
 	samples: number,
-	bounces = 4,
 	progress: (done: number) => void = () => undefined,
 	/** Trace only the texels `traces` says (by its pixel and its point in the room);
 	 *  every other one a surface covers takes the samples `base` summed there
@@ -136,7 +143,7 @@ export async function bakeLightmap(
 	inRegion.forEach((i, k) => where.set([i % width, Math.floor(i / width)], k * 4));
 	const atlasAt = rowTexture(where, packedRows);
 	const target = local ? floatTarget(ROW, packedRows) : floatTarget(width, height);
-	const material = kernel(world, bounces, {
+	const material = kernel(world, {
 		pos: posTarget.texture,
 		normal: nrmTarget.texture,
 		atlasAt,
@@ -225,7 +232,6 @@ export async function bakeProbes(
 	samples: number,
 	points: { at: Float32Array; normal: Float32Array },
 	lamp?: string,
-	bounces = 4,
 	progress: (done: number) => void = () => undefined,
 ): Promise<Float32Array> {
 	const count = points.at.length / 3;
@@ -248,7 +254,7 @@ export async function bakeProbes(
 		rowTexture(new Float32Array(ROW * 4).fill(-1), 1),
 	];
 	const target = floatTarget(ROW, rows);
-	const material = kernel(world, bounces, {
+	const material = kernel(world, {
 		pos: atTex,
 		normal: normalTex,
 		atlasAt: none,
@@ -463,7 +469,6 @@ const PER_PASS = 1;
  *  its light summed with the count of samples that counted. */
 function kernel(
 	world: World,
-	bounces: number,
 	at: { pos: THREE.Texture; normal: THREE.Texture; atlasAt: THREE.Texture; packed: boolean },
 ): THREE.ShaderMaterial {
 	return new THREE.ShaderMaterial({
@@ -478,7 +483,7 @@ function kernel(
 		blendDst: THREE.OneFactor,
 		depthTest: false,
 		depthWrite: false,
-		defines: { PER_PASS, BOUNCES: bounces, ROW, INSIDE: '0.05', SMALL_ANGLE: '1e-4' },
+		defines: { PER_PASS, BOUNCES, ROW, INSIDE: '0.05', SMALL_ANGLE: '1e-4' },
 		uniforms: {
 			bvh: { value: world.bvh },
 			surfaceTex: { value: world.surfaces },

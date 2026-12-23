@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { bodyOf, penetration } from './contact';
 import type { Body } from './contact';
-import { solidTag } from './room-builder';
-import type { SolidTag } from './room-builder';
+import { solidTag } from './solid-tag';
+import type { SolidTag } from './solid-tag';
 
 /** Two bodies of the house in each other, by how much. */
 export interface Collision {

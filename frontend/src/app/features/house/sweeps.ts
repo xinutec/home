@@ -4,7 +4,8 @@ import { houseBodies } from './collisions';
 import { penetration } from './contact';
 import type { HouseScene, Part } from './house.model';
 import type { MaterialLibrary } from './materials';
-import { pieceMeshes, solidTag } from './room-builder';
+import { pieceMeshes } from './build-house';
+import { solidTag } from './solid-tag';
 
 /** Places sampled along each joint's travel, the open end included. */
 const SWEEP_STEPS = 12;

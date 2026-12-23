@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { Furniture, HouseScene } from './house.model';
 import { MaterialLibrary } from './materials';
-import { metricBox, pieceMeshes } from './room-builder';
+import { metricBox } from './metric-uv';
+import { pieceMeshes } from './build-house';
 
 /** Each face's [u, v] extent, in BoxGeometry's face order (+x, -x, +y, -y, +z, -z). */
 function spans(w: number, h: number, d: number): [number, number][] {

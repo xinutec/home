@@ -9,7 +9,8 @@ import { decodeLightmap } from './bake-file';
 import { roomChecksum } from './baked-light';
 import type { HouseScene } from './house.model';
 import { MaterialLibrary } from './materials';
-import { buildHouse, litRoom } from './room-builder';
+import { buildHouse } from './build-house';
+import { litRoom } from './lit-room';
 
 /** scenes/house.bake, found up from where the tests run (the test runner bundles
  *  this file, so it has no path of its own to go by). */

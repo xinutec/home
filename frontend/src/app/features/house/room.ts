@@ -19,8 +19,6 @@ import { ActivatedRoute } from '@angular/router';
 import { scaffoldTitle } from '@xinutec/ui-scaffold';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { WebGLPathTracer } from 'three-gpu-pathtracer';
 
 import { type Lightmap, decodeLightmap } from './bake-file';
 import { LiveLight, addReflections, applyLightmap, showDaylight } from './baked-light';
@@ -30,72 +28,28 @@ import { cameraFromQuery } from './camera';
 import { GpuExposure, MeteredExposure } from './exposure';
 import type { CameraQuery } from './camera';
 import { buildInterior } from './room-builder';
-import { type BakeStore, type LastBake, bakeHouse, fetchLastBake, lampRegions } from './house-bake';
-import { decodeStage, encodeStage } from './stage-file';
-import type { Lit } from './room-builder';
+import { fetchLastBake } from './house-bake';
+import { bakeRoom, exportRoom, measureFrames, traceRoom } from './room-tools';
+import type { Lit } from './lit-room';
 import { Lamps } from './lamps';
 import { MovingShadow } from './moving-shadow';
 import { Occluders } from './occluders';
 import { SlowFrames } from './frame-parts';
 import { Dynamics, loadRapier } from './dynamics';
 import { Movables } from './movables';
-import { ProbeLight } from './probes';
-import { nightSkyImage, overcastSky, overcastSkyImage } from './sky';
+import { ProbeLight, lampRegions } from './probes';
+import { overcastSky } from './sky';
 import { ThreeView } from './three-view';
-import { oneMaterialEach, picturesLoaded } from './trace-scene';
 import { Joints } from './joints';
 import { WalkControls } from './walk';
 import { imageStage } from './image-stage';
 import { PlanarReflections } from './planar';
 import { FEATURES, type Feature, readFeature, readFeatures, writeFeature } from './view-settings';
 
-declare global {
-	interface Window {
-		/** e2e/bake.ts's, for a bake's stages (?stages): a kept stage's size (0 for
-		 *  none), loading it into `houseStageIn`, keeping `houseStageOut`. */
-		houseStageSize?: (key: string) => Promise<number>;
-		houseStageLoad?: (key: string) => Promise<void>;
-		houseStageKeep?: (key: string) => Promise<void>;
-		houseStageIn?: Uint8Array;
-		houseStageOut?: Uint8Array;
-	}
-}
-
-/** A bake's stages, kept by e2e/bake.ts as each finishes: moved through the window
- *  a chunk at a time, as tens of MB do not go as one request. */
-function stagesFromHost(): BakeStore {
-	const { houseStageSize: size, houseStageLoad: load, houseStageKeep: keep } = window;
-	if (!size || !load || !keep) throw new Error('?stages, but nothing keeps them (e2e/bake.ts)');
-	return {
-		get: async (key) => {
-			const n = await size(key);
-			if (n === 0) return undefined;
-			window.houseStageIn = new Uint8Array(n);
-			await load(key);
-			const bytes = window.houseStageIn;
-			window.houseStageIn = undefined;
-			return decodeStage(bytes);
-		},
-		put: async (key, value) => {
-			window.houseStageOut = encodeStage(value);
-			await keep(key);
-			window.houseStageOut = undefined;
-		},
-	};
-}
-
 /** Inflates a gzipped lightmap: the browser's own stream, no library. */
 async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
 	const stream = new Blob([bytes.slice()]).stream().pipeThrough(new DecompressionStream('gzip'));
 	return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-/** Bytes as base64, in slices: a spread of the whole would overflow the stack. */
-function base64(bytes: Uint8Array): string {
-	let s = '';
-	for (let i = 0; i < bytes.length; i += 0x8000)
-		s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-	return btoa(s);
 }
 
 /** The everyday view's exposure in baked light (the sky's zenith is 1): between
@@ -110,9 +64,6 @@ const AUTO_KEY = 0.2;
 const EVENING_KEY = 0.1;
 /** Milliseconds between frame-rate readouts. */
 const FPS_READ_MS = 500;
-/** Milliseconds of path tracing a frame under `?trace`: the page stays responsive. */
-const TRACE_BUDGET_MS = 30;
-
 /**
  * `/house/:room`: one room from inside, lit and in its materials.
  *
@@ -165,7 +116,6 @@ export class RoomPage implements AfterViewInit, OnDestroy {
 	private stick = viewChild.required<ElementRef<HTMLDivElement>>('stick');
 	private crosshair = viewChild.required<ElementRef<HTMLDivElement>>('crosshair');
 	private view?: ThreeView;
-	private tracer?: WebGLPathTracer;
 	/** The light as doors open and lamps switch, once a lightmap applies. */
 	private liveLight?: LiveLight;
 	/** The lamps, once a lightmap with their light applies. */
@@ -274,41 +224,6 @@ export class RoomPage implements AfterViewInit, OnDestroy {
 				else this.error.set(true);
 			},
 		});
-	}
-
-	/** Path-traces `samples` samples a pixel, then marks the canvas `data-traced`. */
-	private trace(view: ThreeView, samples: number): void {
-		view.paused = true;
-		const tracer = new WebGLPathTracer(view.renderer);
-		this.tracer = tracer;
-		tracer.bounces = 8;
-		tracer.transmissiveBounces = 6;
-		// Whole samples, as many as fit in a frame's budget: the default, a ninth of
-		// one a frame, holds a fast GPU to the screen's 60 Hz.
-		tracer.tiles.set(1, 1);
-		const host = this.host().nativeElement;
-		const pixel = new Float32Array(4);
-		const step = () => {
-			if (this.tracer !== tracer) return;
-			const start = performance.now();
-			do {
-				tracer.renderSample();
-				// A pixel of the result, so the budget is the GPU's time, not the queue's
-				// (gl.finish() does not wait in Chromium).
-				view.renderer.readRenderTargetPixels(tracer.target, 0, 0, 1, 1, pixel);
-			} while (tracer.samples < samples && performance.now() - start < TRACE_BUDGET_MS);
-			if (tracer.samples >= samples) host.dataset['traced'] = String(Math.floor(tracer.samples));
-			else requestAnimationFrame(step);
-		};
-		// Once every picture is in (the tracer packs its textures once), with each mesh
-		// of several materials split (`oneMaterialEach`).
-		const start = async () => {
-			await picturesLoaded(view.scene);
-			oneMaterialEach(view.scene);
-			tracer.setScene(view.scene, view.camera);
-			requestAnimationFrame(step);
-		};
-		this.zone.runOutsideAngular(() => void start());
 	}
 
 	/** Hands the camera to a walker: from the room's own view, standing, unless the
@@ -498,7 +413,9 @@ export class RoomPage implements AfterViewInit, OnDestroy {
 		await metered?.warm();
 		view.useMover(walker);
 		if (stage) view.useStage(stage);
-		if (this.query.stats) this.measure(view);
+		if (this.query.stats) {
+			measureFrames(host, view, (text) => this.zone.run(() => this.stats.set(text)));
+		}
 		// Slow frames, to the server: what stutters on a phone, as it happens.
 		const slow = view.own(new SlowFrames(this.room));
 		view.onFrame = (ms, parts) => slow.frame(ms, parts);
@@ -526,18 +443,39 @@ export class RoomPage implements AfterViewInit, OnDestroy {
 			fresh ? undefined : map?.layout,
 		);
 		if (!lit) this.empty.set(true);
-		else if (this.query.export) this.export(view);
-		else if (this.query.trace) this.trace(view, this.query.trace);
-		else if (this.query.bake) {
-			const since = this.query.since && map ? await fetchLastBake(map) : undefined;
-			const joints = new Joints(scene, [...lit.meshes, ...lit.moving]);
-			this.bake(view, joints, lit, this.query.bake, since, !!this.query.shut, scene);
-		} else {
+		else if (physical || this.query.bake) await this.runTool(view, scene, lit, map);
+		else {
 			const joints = new Joints(scene, [...lit.meshes, ...lit.moving]);
 			this.light(view, scene, lit, map);
 			void this.walk(view, joints, lit, scene);
 		}
 		view.requestFrame();
+	}
+
+	/** What an e2e script asked for by the URL, in place of the walk (`room-tools`):
+	 *  the scene exported, path-traced, or its light baked. */
+	private async runTool(
+		view: ThreeView,
+		scene: HouseScene,
+		lit: Lit,
+		map: Lightmap | undefined,
+	): Promise<void> {
+		const { export: exported, trace, bake: samples } = this.query;
+		const host = this.host().nativeElement;
+		const last = samples && this.query.since && map ? await fetchLastBake(map) : undefined;
+		// Left while it loaded.
+		if (this.view !== view) return;
+		this.zone.runOutsideAngular(() => {
+			if (exported) exportRoom(host, view, !!this.query.night);
+			else if (trace) traceRoom(host, view, trace);
+			else if (samples)
+				bakeRoom(host, view, scene, lit, {
+					samples,
+					since: last,
+					shutOnly: !!this.query.shut,
+					stages: !!this.query.stages,
+				});
+		});
 	}
 
 	/** Lights the room from its lightmap, if one came and it is for this room as built;
@@ -596,112 +534,6 @@ export class RoomPage implements AfterViewInit, OnDestroy {
 		view.requestFrame();
 	}
 
-	/** Writes the physical scene, as `trace` would draw it, as binary glTF on
-	 *  `window.houseExport` for e2e/export.ts; the canvas's host then carries
-	 *  `data-exported`. glTF has no area lights and no environment, so the scene's
-	 *  extras carry them: each frosted pane's light (centre, facing, size, radiance),
-	 *  the sky as an equirectangular image of linear RGB floats (row 0 the nadir),
-	 *  and the camera, the canvas's size and the exposure. */
-	private export(view: ThreeView): void {
-		const host = this.host().nativeElement;
-		view.paused = true;
-		const run = async () => {
-			const scene = view.scene;
-			scene.updateMatrixWorld(true);
-			const lights: object[] = [];
-			scene.traverse((o) => {
-				if (!(o instanceof THREE.RectAreaLight)) return;
-				const facing = new THREE.Vector3(0, 0, -1).applyQuaternion(
-					o.getWorldQuaternion(new THREE.Quaternion()),
-				);
-				const up = new THREE.Vector3(0, 1, 0).applyQuaternion(
-					o.getWorldQuaternion(new THREE.Quaternion()),
-				);
-				lights.push({
-					centre: o.getWorldPosition(new THREE.Vector3()).toArray(),
-					facing: facing.toArray(),
-					up: up.toArray(),
-					size: [o.width, o.height],
-					radiance: o.color.clone().multiplyScalar(o.intensity).toArray(),
-				});
-			});
-			// The image scene.environment was made from (the constructor's overcastSky),
-			// or at night a black one.
-			const { width, height, data } = this.query.night ? nightSkyImage() : overcastSkyImage();
-			const rgb = new Float32Array(width * height * 3);
-			for (let i = 0; i < width * height; i++) rgb.set(data.subarray(i * 4, i * 4 + 3), i * 3);
-			const cam = view.camera;
-			const canvas = view.renderer.domElement;
-			const ratio = view.renderer.getPixelRatio();
-			scene.userData = {
-				lights,
-				sky: { width, height, rgb: base64(new Uint8Array(rgb.buffer)) },
-				camera: {
-					position: cam.position.toArray(),
-					quaternion: cam.quaternion.toArray(),
-					fov: cam.fov,
-				},
-				image: [Math.round(canvas.width / ratio), Math.round(canvas.height / ratio)],
-				exposure: view.renderer.toneMappingExposure,
-			};
-			const glb = await new GLTFExporter().parseAsync(scene, { binary: true });
-			if (!(glb instanceof ArrayBuffer))
-				throw new Error('the exporter wrote JSON, not binary glTF');
-			Object.assign(window, { houseExport: new Uint8Array(glb) });
-			host.dataset['exported'] = JSON.stringify({ bytes: glb.byteLength, lights: lights.length });
-		};
-		this.zone.runOutsideAngular(() => {
-			void run().catch(
-				(e: unknown) => (host.dataset['exported'] = JSON.stringify({ error: String(e) })),
-			);
-		});
-	}
-
-	/** Bakes the house's light (`bakeHouse`), `since` the bake the page is fed if
-	 *  asked, and leaves it, as scenes/house.bake stores it before compression, on
-	 *  `window.houseBake` for e2e/bake.ts, with its raw sums and the surfaces it saw
-	 *  for the next bake; the canvas's host then carries `data-baked`. */
-	private bake(
-		view: ThreeView,
-		joints: Joints,
-		lit: Lit,
-		samples: number,
-		since: LastBake | undefined,
-		shutOnly: boolean,
-		scene: HouseScene,
-	): void {
-		const host = this.host().nativeElement;
-		const run = async () => {
-			const baked = await bakeHouse(
-				view.renderer,
-				lit,
-				joints,
-				samples,
-				(done, of) => (host.dataset['baking'] = `${done} of ${of}`),
-				since,
-				shutOnly,
-				scene,
-				this.query.stages ? stagesFromHost() : undefined,
-			);
-			// The room it is for, beside it, for e2e scripts that inspect the light.
-			Object.assign(window, {
-				houseBake: baked.file,
-				houseRaw: baked.raw,
-				houseSurfaces: baked.seen,
-				houseRoom: lit,
-				houseLight: baked.light,
-			});
-			host.dataset['baked'] = JSON.stringify(baked.report);
-		};
-		// A failed bake says so on the host, for e2e/bake.ts to report.
-		view.paused = true;
-		this.zone.runOutsideAngular(() => {
-			void run().catch(
-				(e: unknown) => (host.dataset['baked'] = JSON.stringify({ error: String(e) })),
-			);
-		});
-	}
-
 	/** Switches `feature` on or off, kept on this device: at once, or by reloading
 	 *  the page where it changes how the view is built. */
 	setFeature(feature: Feature, on: boolean): void {
@@ -737,60 +569,9 @@ export class RoomPage implements AfterViewInit, OnDestroy {
 		});
 	}
 
-	/** Draws frames back to back, as the walker sees them (the image stage), for 3 s
-	 *  after a second's warm-up (shaders build on the first frames), then puts on the
-	 *  canvas's host what one costs: the GPU's time (`GpuTimer`: median and 90th
-	 *  percentile, none without a timer), frames a second, draw calls and triangles
-	 *  (all of a frame's passes), the meshes in the scene and the pixels. */
-	private measure(view: ThreeView): void {
-		const host = this.host().nativeElement;
-		const r = view.renderer;
-		const start = performance.now() + 1000;
-		const end = start + 3000;
-		const gpu: number[] = [];
-		let frames = 0;
-		const before = view.beforeRender;
-		// Counted over the whole frame, every pass's draws, not the last pass's.
-		r.info.autoReset = false;
-		view.onGpuTime = (ms) => {
-			if (performance.now() >= start) gpu.push(ms);
-		};
-		view.beforeRender = (now) => {
-			before?.(now);
-			if (now < end) {
-				r.info.reset();
-				if (now >= start) frames++;
-				return true;
-			}
-			view.beforeRender = before;
-			view.onGpuTime = undefined;
-			const { calls, triangles } = r.info.render;
-			r.info.autoReset = true;
-			let meshes = 0;
-			view.scene.traverse((o) => {
-				if (o instanceof THREE.Mesh) meshes++;
-			});
-			gpu.sort((a, b) => a - b);
-			const at = (q: number) => Math.round(gpu[Math.floor(q * (gpu.length - 1))] * 10) / 10;
-			const timed = gpu.length > 0 ? { gpu: at(0.5), gpu90: at(0.9) } : {};
-			const fps = Math.round(frames / 3);
-			const pixels = [r.domElement.width, r.domElement.height];
-			host.dataset['stats'] = JSON.stringify({ fps, ...timed, calls, triangles, meshes, pixels });
-			const gpuText = gpu.length > 0 ? `gpu ${at(0.5)} ms (90%: ${at(0.9)})` : 'no gpu timer';
-			this.zone.run(() =>
-				this.stats.set(
-					`${fps} fps · ${gpuText} · ${calls} draw calls · ${triangles} triangles · ${meshes} meshes · ${pixels.join('×')} px`,
-				),
-			);
-			return false;
-		};
-		view.requestFrame();
-	}
-
 	ngOnDestroy(): void {
 		window.clearInterval(this.fpsTimer);
-		this.tracer?.dispose();
-		this.tracer = undefined;
 		this.view?.dispose();
+		this.view = undefined;
 	}
 }

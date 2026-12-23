@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { collisions } from './collisions';
 import { MaterialLibrary } from './materials';
 import { check, TOLERANCE } from './physics';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 import { unsupported } from './support';
 import { partsOf, pieceId, withModels } from './assembly';
 import { stops, sweeps } from './sweeps';

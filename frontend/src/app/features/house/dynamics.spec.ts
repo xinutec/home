@@ -5,7 +5,7 @@ import { withModels } from './assembly';
 import { Dynamics, collisionShape, loadRapier } from './dynamics';
 import type { HouseScene } from './house.model';
 import { MaterialLibrary } from './materials';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 
 function isMesh(o: THREE.Object3D): o is THREE.Mesh {
 	return o instanceof THREE.Mesh;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { Furniture, HouseScene, Part, Room } from './house.model';
 import { MaterialLibrary } from './materials';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 import { stops, sweeps } from './sweeps';
 
 // A 6 × 4 m room, its first wall on z = 0, facing +z into the room.

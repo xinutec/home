@@ -62,6 +62,10 @@ export function nightSkyImage(): SkyImage {
 	return { width, height, data: new Float32Array(width * height * 4) };
 }
 
+/** Glass this smooth passes light straight through, a window to see the sky by;
+ *  rougher glass diffuses it. */
+export const CLEAR_GLASS_ROUGHNESS = 0.1;
+
 /** The radiance a diffusing window of transmittance `t` sends into the room under
  *  this sky: the daylight on a vertical pane, from the sky in front of it and the
  *  ground below, passed on evenly in all directions (L = t·E/π). Frosted glass is

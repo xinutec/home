@@ -5,7 +5,7 @@ import { withModels } from './assembly';
 import type { HouseScene } from './house.model';
 import { MaterialLibrary } from './materials';
 import { mergeStatic } from './merge';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 import { oneSided } from './sides';
 import { Dynamics, loadRapier } from './dynamics';
 import { walkerWorld } from './footing';

@@ -6,7 +6,7 @@ import type { HouseScene } from './house.model';
 import { Lamps, shownColour } from './lamps';
 import { MaterialLibrary } from './materials';
 import { mergeStatic } from './merge';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 import { LAMP_BAKED_LUMENS, kelvinColour } from './sky';
 
 const house = withModels(json as unknown as HouseScene);

@@ -253,7 +253,6 @@ export class Dynamics {
 	}
 
 	/** Whether the door or drawer `key` still moves (it sleeps once still). */
-	// dev-lint: allow-ts-test-only Joints.update calls it through its Drive interface
 	moving(key: string): boolean {
 		return !this.joint(key).body.isSleeping();
 	}

@@ -5,7 +5,8 @@ import { withModels } from './assembly';
 import { walkerWorld } from './footing';
 import type { HouseScene } from './house.model';
 import { MaterialLibrary } from './materials';
-import { buildHouse, solidTag } from './room-builder';
+import { buildHouse } from './build-house';
+import { solidTag } from './solid-tag';
 
 const house = withModels(json as unknown as HouseScene);
 

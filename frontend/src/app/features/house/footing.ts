@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { isMesh } from './merge';
-import { solidTag } from './room-builder';
+import { solidTag } from './solid-tag';
 
 /** What the walker walks among (`Dynamics`), apart from what things rest on: the
  *  rooms' shells as drawn (walls, floors, stairwells), as triangles in the room's

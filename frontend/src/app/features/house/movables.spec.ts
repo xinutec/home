@@ -8,7 +8,7 @@ import { MaterialLibrary } from './materials';
 import { mergeStatic } from './merge';
 import { Joints } from './joints';
 import { Movables } from './movables';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 import { oneSided } from './sides';
 
 const R = await loadRapier();

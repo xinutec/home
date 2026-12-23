@@ -9,7 +9,7 @@ room is made to match its photos; this is the machinery that draws it.
 The engine grew one feature at a time, and each feature kept its own copy of the
 house:
 
-- the drawn meshes (`room-builder.ts`, `merge.ts`);
+- the drawn meshes (`build-house.ts`, `merge.ts`);
 - the walker's collider (`Collider`), a BVH of its own over the drawn meshes;
 - the physics world (`dynamics.ts`), with doors as bodies since 11 November;
 - the contact shadow's "what is under it", asked of the walker's collider's

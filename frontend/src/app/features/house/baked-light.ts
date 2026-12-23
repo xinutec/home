@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 import { type LightChange, type Lightmap, checksum, pairOf } from './bake-file';
-import type { Lit } from './room-builder';
+import type { Lit } from './lit-room';
 import type { MovingShadow } from './moving-shadow';
 import type { Occluders } from './occluders';
 import type { ProbeLight } from './probes';

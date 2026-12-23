@@ -16,40 +16,16 @@ import { roomChecksum, texelOwners } from './baked-light';
 import { type BakeTimes, bakeLightmap, bakeProbes } from './baker';
 import { type Surfaces, editedCells } from './edits';
 import type { HouseScene } from './house.model';
-import { type Joints, keptChanges } from './joints';
-import { type Lit, surfacesOf } from './room-builder';
-import { fillGaps, probePoints, roomBoxes, roomTag } from './probes';
-import { nearestRoom } from './scene-geometry';
+import type { Joints } from './joints';
+import { pairedWith, planBake } from './bake-plan';
+import { type Lit, surfacesOf } from './lit-room';
+import { fillGaps, lampRegions, probePoints, roomBoxes } from './probes';
 
 /** Metres around where a door or drawer passes, or around what an edit added or
  *  took away, that it can change the light by more than lightChange's floor: the
  *  bake traces only there. */
 const LIGHT_REACH = 0.75;
 
-/** A lamp to bake: its light's id, and its room (as its meshes are tagged,
- *  `roomBoxes`): its light is traced on that room's surfaces, and as probes in
- *  every other; the doors and drawers in it make pairs with it. */
-export interface LampRegion {
-	key: string;
-	room: string;
-	box: THREE.Box3;
-}
-
-/** Each of the scene's lights, with its room (its piece's). */
-export function lampRegions(scene: HouseScene): LampRegion[] {
-	const boxes = roomBoxes(scene);
-	return (scene.lights ?? []).map((l) => {
-		const f = scene.furniture.find((p) => p.id === l.piece);
-		if (!f) throw new Error(`the light ${l.id}: no piece ${l.piece}`);
-		const name = nearestRoom(scene.rooms, f.cx, f.cz, f.y0 ?? 0);
-		const room = scene.rooms.find((r) => r.name === name);
-		if (!room) throw new Error(`the light ${l.id} is in no room`);
-		const tag = roomTag(room);
-		const box = boxes.get(tag);
-		if (!box) throw new Error(`no box for ${tag}`);
-		return { key: l.id, room: tag, box };
-	});
-}
 /** The bake the page is fed, and what e2e/bake.ts keeps beside it: its raw sums, and
  *  the surfaces it saw. */
 export interface LastBake {
@@ -193,51 +169,41 @@ export async function bakeHouse(
 	const { width, height } = lit.atlas;
 	// Where an edit can have changed the light: near the surfaces it changed, and on
 	// every chart it made, which no bake has lit.
-	const surfaces = surfacesOf(lit.meshes);
+	const surfaces = surfacesOf(lit);
 	const edited = since && editedCells(since.was, surfaces, LIGHT_REACH);
 	const fresh = new Uint8Array(width * height);
 	for (const [x, y, w, h] of lit.atlas.fresh)
 		for (let v = y; v < y + h; v++) fresh.fill(1, v * width + x, v * width + x + w);
 	// Where each joint's parts pass, once: it is worked out pose by pose.
-	const reaches = new Map(joints.keys().map((k) => [k, joints.reach(k)]));
-	const reach = (key: string) => {
-		const r = reaches.get(key);
+	const reaches = joints
+		.keys()
+		.map((key) => ({ key, at: joints.openAt(key), reach: joints.reach(key) }));
+	const plan = planBake(
+		reaches,
+		lamps,
+		LIGHT_REACH,
+		since &&
+			edited && {
+				joints: since.map.joints,
+				lamps: since.map.lamps,
+				pairs: since.map.pairs,
+				edited: (box) => edited.meets(box),
+			},
+		shutOnly,
+	);
+	const regions = new Map(
+		reaches.map((j) => [j.key, j.reach.clone().expandByScalar(LIGHT_REACH)] as const),
+	);
+	const region = (key: string) => {
+		const r = regions.get(key);
 		if (!r) throw new Error(`no joint ${key}`);
 		return r;
 	};
-	const region = (key: string) => reach(key).clone().expandByScalar(LIGHT_REACH);
-	const kept = keptChanges(
-		since?.map.joints ?? [],
-		joints.keys().map((key) => ({ key, at: joints.openAt(key), region: region(key) })),
-		(r) => !!edited?.meets(r),
-	);
-	const keys = shutOnly ? [] : joints.keys().filter((k) => !kept.has(k));
-	const keptLamps = keptChanges(
-		since?.map.lamps ?? [],
-		lamps.map((l) => ({ key: l.key, at: 1, region: l.box })),
-		(r) => !!edited?.meets(r),
-	);
-	// The joints in a lamp's room, which make pairs with it: in another, its light
-	// barely reaches inside a cupboard.
-	const near = (l: LampRegion) =>
-		shutOnly
-			? []
-			: joints.keys().filter((j) => l.box.containsPoint(reach(j).getCenter(new Vector3())));
 	const lastPairs = new Map((since?.map.pairs ?? []).map((p) => [p.key, p]));
-	const keepsPairs = (l: LampRegion) =>
-		near(l).every((j) => kept.has(j) && lastPairs.get(pairKey(j, l.key))?.at === joints.openAt(j));
-	for (const l of lamps) if (!keepsPairs(l)) keptLamps.delete(l.key);
-	const lampKeys = shutOnly ? [] : lamps.filter((l) => !keptLamps.has(l.key));
-	const pairCount = lampKeys.reduce((n, l) => n + near(l).length, 0);
-	// The light probes' sources: the daylight (undefined), then each lamp.
-	const sources = shutOnly ? [] : [undefined, ...lamps.map((l) => l.key)];
 	// Progress over every bake: the shut one, then each joint's, then each lamp's and
 	// its pairs', then each source's probes.
 	const report = (k: number) => (done: number) =>
-		progress(
-			k * samples + done,
-			(keys.length + lampKeys.length + pairCount + sources.length + 1) * samples,
-		);
+		progress(k * samples + done, plan.stages * samples);
 	// Which room each texel is in, by its index in `rooms`: a lamp's light is traced
 	// on its own room's.
 	const boxes = scene ? roomBoxes(scene) : new Map<string, Box3>();
@@ -253,7 +219,6 @@ export async function bakeHouse(
 			renderer,
 			lit,
 			samples,
-			4,
 			report(0),
 			since &&
 				edited && {
@@ -272,7 +237,7 @@ export async function bakeHouse(
 	const changes: LightChange[] = [];
 	// Each phase's time, the shut bake's and the joints' summed.
 	const times = { shut: ms, joints: { build: 0, trace: 0, read: 0, finish: 0 } };
-	for (const [k, key] of keys.entries()) {
+	for (const [k, key] of plan.joints.entries()) {
 		// Only near what moves: further off, what it changes is under lightChange's floor.
 		const at = joints.openAt(key);
 		joints.set(key, at);
@@ -281,7 +246,7 @@ export async function bakeHouse(
 		// where the edit could have changed it, kept elsewhere.
 		const last = since?.map.joints.find((j) => j.key === key && j.at === at);
 		const done = await stage(`joint:${key}`, k + 1, isChanged, async () => {
-			const open = await bakeLightmap(renderer, lit, samples, 4, report(k + 1), {
+			const open = await bakeLightmap(renderer, lit, samples, report(k + 1), {
 				traces: (i, p) =>
 					inside.containsPoint(p) && (!last || !edited || fresh[i] === 1 || edited.has(p)),
 				base: raw,
@@ -298,21 +263,20 @@ export async function bakeHouse(
 	}
 	// Every joint, in the order they are keyed: the kept ones as they were.
 	const all = (shutOnly ? [] : joints.keys())
-		.map((key) => kept.get(key) ?? changes.find((c) => c.key === key))
+		.map((key) => plan.keptJoints.get(key) ?? changes.find((c) => c.key === key))
 		.filter((c) => c !== undefined);
 	// Each lamp from none: no light anywhere it is not traced.
 	const none = new Float32Array(width * height * 4);
 	const baked: LightChange[] = [];
 	const pairs: LightChange[] = [];
 	const lampMs = { build: 0, trace: 0, read: 0, finish: 0 };
-	let done = keys.length + 1;
-	for (const l of lampKeys) {
+	let done = plan.joints.length + 1;
+	for (const { lamp: l, pairs: near } of plan.lamps) {
 		const on = await stage(`lamp:${l.key}`, done, isLit, async () => {
 			const alone = await bakeLightmap(
 				renderer,
 				lit,
 				samples,
-				4,
 				report(done),
 				{ traces: (i) => rooms[roomOf[i]] === l.room, base: none },
 				l.key,
@@ -323,7 +287,7 @@ export async function bakeHouse(
 		baked.push(lampLight(l.key, on.light));
 		for (const k of ['build', 'trace', 'read', 'finish'] as const) lampMs[k] += on.ms[k];
 		// Each joint near it opened alone: the lamp's light traced again around it.
-		for (const j of near(l)) {
+		for (const j of near) {
 			const at = joints.openAt(j);
 			const pair = await stage(`pair:${pairKey(j, l.key)}`, done, isChanged, async () => {
 				joints.set(j, at);
@@ -332,7 +296,6 @@ export async function bakeHouse(
 					renderer,
 					lit,
 					samples,
-					4,
 					report(done),
 					{
 						traces: (i, p) => inside.containsPoint(p) && rooms[roomOf[i]] === l.room,
@@ -365,9 +328,9 @@ export async function bakeHouse(
 		k += g.at.length;
 	}
 	const probes: ProbeGrid[] = [];
-	for (const lamp of sources) {
+	for (const lamp of plan.sources) {
 		const light = await stage(`probes:${lamp ?? 'daylight'}`, done, isFloats, () =>
-			bakeProbes(renderer, lit, samples, { at, normal }, lamp, 4, report(done)),
+			bakeProbes(renderer, lit, samples, { at, normal }, lamp, report(done)),
 		);
 		done++;
 		k = 0;
@@ -385,15 +348,15 @@ export async function bakeHouse(
 		}
 	}
 	const lamped = (shutOnly ? [] : lamps)
-		.map(({ key }) => keptLamps.get(key) ?? baked.find((c) => c.key === key))
+		.map(({ key }) => plan.keptLamps.get(key) ?? baked.find((c) => c.key === key))
 		.filter((c) => c !== undefined);
 	// Every pair, a kept lamp's as they were, each trimmed by its lamp's light.
 	const paired = (shutOnly ? [] : lamps).flatMap((l) => {
 		const lamp = lamped.find((c) => c.key === l.key);
 		if (!lamp) throw new Error(`no light for the lamp ${l.key}`);
-		return near(l)
-			.map((j) =>
-				keptLamps.has(l.key)
+		return pairedWith(l, reaches)
+			.map(({ key: j }) =>
+				plan.keptLamps.has(l.key)
 					? lastPairs.get(pairKey(j, l.key))
 					: pairs.find((p) => p.key === pairKey(j, l.key)),
 			)
@@ -429,8 +392,8 @@ export async function bakeHouse(
 					removed: lit.atlas.removed.length,
 					traced,
 					cells: edited?.size ?? 0,
-					kept: [...kept.keys()].length,
-					keptLamps: [...keptLamps.keys()].length,
+					kept: plan.keptJoints.size,
+					keptLamps: plan.keptLamps.size,
 				},
 			}),
 			joints: Object.fromEntries(changes.map((c) => [c.key, c.texels.length])),

@@ -554,8 +554,14 @@ mixes them), and dropped where no surface is left. A wall's board grown at its
 end is a new chart along the whole wall, but only its end is marked: by whole
 charts, such an edit traced 40% of the house and 17 of the 21 joints, 22 minutes
 on the Mac. It needs
-the same light to bake by (the baker's and sky's code, the scene's lights, the
-samples); else, or with `--full`, the whole house is baked and laid out afresh.
+the same light to bake by: the declarations the baker's light uses, wherever they
+live, without their comments (`e2e/light-code.ts`), the scene's lamps and panes, and
+the samples. Else, or with `--full`, the whole house is baked and laid out afresh,
+and the bake says why. The sums are kept for the last few bakes, each by the bake it
+is for (`e2e/bake-cache.ts`), so going back to an earlier `house.bake` finds its own.
+What an edit is looked for in is every surface the light meets: the doors and drawers
+too, which stand in it though they are not in the lightmap (`surfacesOf`). What is
+then baked and what is kept is `planBake`'s to say.
 Checked by moving the bean bag 20 cm, at 256 samples: the bake since the last
 took 46 s where a whole one takes about 4 minutes; it traced 65k of 980k texels
 and kept 17 of the 21 joints. Against everything traced on the same layout, the

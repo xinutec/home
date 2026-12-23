@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { Furniture, HouseScene, Room } from './house.model';
 import { MaterialLibrary } from './materials';
-import { buildHouse } from './room-builder';
+import { buildHouse } from './build-house';
 import { convexHull, unsupported } from './support';
 
 // A 6 × 4 m room, 2.4 m tall, its first wall on z = 0, facing +z into the room.

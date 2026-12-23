@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FACES, type ProbeGrid } from './bake-file';
 import type { HouseScene, Room } from './house.model';
-import { roomPerimeter } from './scene-geometry';
+import { nearestRoom, roomPerimeter } from './scene-geometry';
 
 /** Metres between a room's light probes: the light a lamp sends into another
  *  room comes through its doorway and off its walls, and changes slowly. */
@@ -413,4 +413,29 @@ function swap(text: string, from: string, to: string): string {
 	if (!text.includes(from))
 		throw new Error(`three's shader has no ${from}: the far light would not show`);
 	return text.replace(from, to);
+}
+
+/** A lamp to bake: its light's id, and its room (as its meshes are tagged,
+ *  `roomBoxes`): its light is traced on that room's surfaces, and as probes in
+ *  every other; the doors and drawers in it make pairs with it. */
+export interface LampRegion {
+	key: string;
+	room: string;
+	box: THREE.Box3;
+}
+
+/** Each of the scene's lights, with its room (its piece's). */
+export function lampRegions(scene: HouseScene): LampRegion[] {
+	const boxes = roomBoxes(scene);
+	return (scene.lights ?? []).map((l) => {
+		const f = scene.furniture.find((p) => p.id === l.piece);
+		if (!f) throw new Error(`the light ${l.id}: no piece ${l.piece}`);
+		const name = nearestRoom(scene.rooms, f.cx, f.cz, f.y0 ?? 0);
+		const room = scene.rooms.find((r) => r.name === name);
+		if (!room) throw new Error(`the light ${l.id} is in no room`);
+		const tag = roomTag(room);
+		const box = boxes.get(tag);
+		if (!box) throw new Error(`no box for ${tag}`);
+		return { key: l.id, room: tag, box };
+	});
 }
