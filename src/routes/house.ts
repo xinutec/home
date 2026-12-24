@@ -7,15 +7,24 @@
  * /house/bake serves the light baked for it, when there is one; /house/images/:name
  * the pictures its materials are painted with (scenes/images/). POST
  * /house/frames takes the view's slow frames from a signed-in browser.
+ *
+ * /house/fitted lists the rooms fitted from photos, and /house/fitted/:room serves
+ * one: observe's packed room file (`observe/scripts/splat_pack.py` says the
+ * format), from fitted/ beside the scene. Nothing here writes them: observe
+ * publishes a room into that directory on the server
+ * (`observe/scripts/room_publish.py`), so none is in this repository.
  */
 
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { open, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { Hono } from "hono";
 import { db } from "../db/pool.js";
 import type { AppEnv } from "../env.js";
 import { FrameBatch, SlowFrame } from "../telemetry.js";
+import type { FittedRooms } from "../wire.js";
 import { oneLine } from "./api.js";
 
 export function houseRoutes(scenePath: string): Hono<AppEnv> {
@@ -83,6 +92,60 @@ export function houseRoutes(scenePath: string): Hono<AppEnv> {
 			...headers,
 			"content-type": kind === "jpg" ? "image/jpeg" : "image/png",
 		});
+	});
+
+	// dev-lint: allow-unauthenticated-route every read on home is public, and this says which rooms the page can show as photographed
+	app.get("/house/fitted", async (c) => {
+		// A room is its file's name. No directory is no room published yet.
+		let names: string[];
+		try {
+			names = await readdir(join(dirname(scenePath), "fitted"));
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+			names = [];
+		}
+		const rooms = names.flatMap((n) => /^([a-z0-9-]+)\.rspl$/.exec(n)?.[1] ?? []).sort();
+		return c.json({ rooms } satisfies FittedRooms);
+	});
+
+	// dev-lint: allow-unauthenticated-route every read on home is public, and a fitted room is what the page draws of it
+	app.get("/house/fitted/:room", async (c) => {
+		// A name of letters, digits and dashes only, so no request reaches outside fitted/.
+		const room = c.req.param("room");
+		if (!/^[a-z0-9-]+$/.test(room)) return c.json({ error: "no such room" }, 404);
+		let file: FileHandle;
+		try {
+			file = await open(join(dirname(scenePath), "fitted", `${room}.rspl`));
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				return c.json({ error: "no such room" }, 404);
+			}
+			throw err;
+		}
+		// Megabytes, so sent as they are read, not held: a few visitors at once would
+		// otherwise hold the pod's memory. The length and the tag are the open file's,
+		// so a room published meanwhile (renamed into place) cannot give one file's
+		// length to another's bytes.
+		let sent = false;
+		try {
+			const info = await file.stat();
+			if (!info.isFile()) return c.json({ error: "no such room" }, 404);
+			const tag = `"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}"`;
+			const headers = { etag: tag, "cache-control": "no-cache" };
+			if (c.req.header("if-none-match") === tag) return c.body(null, 304, headers);
+			const full = {
+				...headers,
+				"content-type": "application/octet-stream",
+				"content-length": String(info.size),
+			};
+			// A HEAD is answered by this handler too, and would leave the file open.
+			if (c.req.method === "HEAD") return c.body(null, 200, full);
+			sent = true;
+			// The stream closes the file when it ends, or when the reader goes away.
+			return c.body(Readable.toWeb(file.createReadStream()) as ReadableStream, 200, full);
+		} finally {
+			if (!sent) await file.close();
+		}
 	});
 
 	// The view's slow frames, as a phone sends them: logged as `house-frame` lines

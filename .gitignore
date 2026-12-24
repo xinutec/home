@@ -19,3 +19,7 @@ tracer/target/
 .bake-cache/
 .kotlin/
 /result
+
+# Rooms fitted from photos, which /api/house/fitted serves. observe publishes them
+# to the server's volume; one here is for looking at locally, never to commit.
+/scenes/fitted/

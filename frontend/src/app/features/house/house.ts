@@ -16,6 +16,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { RouterLink } from '@angular/router';
 import * as THREE from 'three';
 
+import type { FittedRooms } from '../../../../../src/wire';
 import { withModels } from './assembly';
 import type { HouseScene, WallOpening } from './house.model';
 import { bounds, roomPerimeter, segments, wallPanels } from './scene-geometry';
@@ -39,6 +40,8 @@ export class House implements AfterViewInit, OnDestroy {
 	readonly loading = signal(false);
 	/** The named rooms, each a way into its room view. */
 	readonly rooms = signal<string[]>([]);
+	/** Those of them fitted from photos: each a second way in, as photographed. */
+	readonly fitted = signal<ReadonlySet<string>>(new Set());
 
 	private http = inject(HttpClient);
 	private zone = inject(NgZone);
@@ -64,6 +67,7 @@ export class House implements AfterViewInit, OnDestroy {
 			next: (scene) => {
 				this.loading.set(false);
 				this.buildHouse(withModels(scene));
+				this.loadFitted();
 			},
 			error: (e) => {
 				this.loading.set(false);
@@ -75,6 +79,15 @@ export class House implements AfterViewInit, OnDestroy {
 
 	ngOnDestroy(): void {
 		this.view?.dispose();
+	}
+
+	/** Asks which rooms can be walked as photographed. Not knowing is no failure of
+	 *  the house: those ways in are then not offered. */
+	private loadFitted(): void {
+		this.http.get<FittedRooms | null>('/api/house/fitted').subscribe({
+			next: (f) => this.fitted.set(new Set(f?.rooms ?? [])),
+			error: (e: unknown) => console.warn('could not ask which rooms are fitted from photos', e),
+		});
 	}
 
 	private initThree(): void {

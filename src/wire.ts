@@ -81,3 +81,9 @@ export interface ClaudeUsage<Time> {
 	measured: boolean;
 	models: ClaudeUsageModel<Time>[];
 }
+
+/** `GET /api/house/fitted`: the rooms that have a file fitted from photos, by the
+ *  name the house scene gives the room. */
+export interface FittedRooms {
+	rooms: string[];
+}

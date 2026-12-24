@@ -10,6 +10,7 @@ import {
 } from '@xinutec/ui-harness';
 import { routesFrom, screens } from '@xinutec/ui-harness/routes';
 import type * as Wire from '../../src/wire';
+import { PACKED } from '../src/app/features/house/fitted-file.fixture';
 import type { HouseScene } from '../src/app/features/house/house.model';
 
 /**
@@ -138,12 +139,22 @@ const HOUSE_SCENE = {
 	furniture: [{ cx: 1.6, cz: 0.6, w: 0.6, d: 0.6, h: 0.9 }],
 } satisfies HouseScene;
 
+/** A room fitted from photos, as observe packs one: eight Gaussians. */
+const FITTED_ROOM = Buffer.from(PACKED, 'base64');
+const NO_FITTED: Wire.FittedRooms = { rooms: [] };
+const KITCHEN_FITTED: Wire.FittedRooms = { rooms: ['Kitchen'] };
+
 /** Catch-all first: Playwright tries the last-registered handler first. */
 async function mockApi(page: Page): Promise<void> {
 	await page.route('**/api/**', (r) => r.fulfill({ status: 204, body: '' }));
 	await page.route('**/api/devices', (r) => r.fulfill({ json: DEVICES }));
 	await page.route('**/api/usage', (r) => r.fulfill({ json: usage() }));
 	await page.route('**/api/house', (r) => r.fulfill({ json: HOUSE_SCENE }));
+	// No room has photos unless a test says so; any room asked for is the small one.
+	await page.route('**/api/house/fitted', (r) => r.fulfill({ json: NO_FITTED }));
+	await page.route('**/api/house/fitted/*', (r) =>
+		r.fulfill({ body: FITTED_ROOM, contentType: 'application/octet-stream' }),
+	);
 	await page.route('**/api/measurements*', (r) => {
 		const device = new URL(r.request().url()).searchParams.get('device') ?? '267F';
 		return r.fulfill({ json: series(device) });
@@ -292,4 +303,129 @@ test('house — a room button opens that room from inside, a screen with up in i
 	await expect(page).toHaveURL(/\/house\/Kitchen$/);
 	await page.locator('.canvas canvas').waitFor();
 	await expectUpInTheBar(page);
+});
+
+test('house — a room fitted from photos has a second way in, which opens it as photographed', async ({
+	page,
+}, testInfo) => {
+	await mockApi(page);
+	await page.route('**/api/house/fitted', (r) => r.fulfill({ json: KITCHEN_FITTED }));
+	await page.goto('/house');
+	const way = page.getByRole('link', { name: /Kitchen, from photos/ });
+	await way.waitFor();
+	await expectIconFontLoaded(page);
+	await expectCleanLayout(page, testInfo);
+	await way.click();
+	await expect(page).toHaveURL(/\/house\/Kitchen\/fitted$/);
+	await page.locator('canvas.canvas').waitFor();
+	await expectUpInTheBar(page);
+});
+
+test('fitted room — drawn, it says how to walk, and its canvas has real size @ phone width', async ({
+	page,
+}, testInfo) => {
+	await mockApi(page);
+	await page.goto('/house/Kitchen/fitted');
+	// The hint comes with the first picture: the file fetched, unpacked off the
+	// page's thread, ordered and drawn.
+	await page.getByText(/Swipe to look|Click to look around/).waitFor();
+	const canvas = page.locator('canvas.canvas');
+	const box = await canvas.boundingBox();
+	expect(box?.width ?? 0).toBeGreaterThan(200);
+	expect(box?.height ?? 0).toBeGreaterThan(200);
+	// It stands where a photo was taken, at the photos' height (the fixture's 1.5 m).
+	await expect(canvas).toHaveAttribute('data-eye', '0.500,1.500,-0.250');
+	await expectCleanLayout(page, testInfo);
+});
+
+test('fitted room — a 404 reads as no photos of it yet, not as an error @ phone width', async ({
+	page,
+}, testInfo) => {
+	await mockApi(page);
+	await page.route('**/api/house/fitted/*', (r) => r.fulfill({ status: 404, body: '' }));
+	await page.goto('/house/Kitchen/fitted');
+	await page.getByText('No photos of “Kitchen” have been made into a room yet.').waitFor();
+	await expect(page.getByRole('button', { name: /retry/i })).toHaveCount(0);
+	await expectIconFontLoaded(page);
+	await expectCleanLayout(page, testInfo);
+});
+
+test('fitted room — a failed load, or a file that is no room, offers a retry @ phone width', async ({
+	page,
+}, testInfo) => {
+	await mockApi(page);
+	await page.route('**/api/house/fitted/*', (r) => r.fulfill({ status: 500, body: '' }));
+	await page.goto('/house/Kitchen/fitted');
+	await expect(page.getByRole('button', { name: /retry/i })).toBeVisible();
+	await expect(page.getByText(/No photos of/)).toHaveCount(0);
+	await expectCleanLayout(page, testInfo);
+	// The retry fetches again: this time bytes that are no room file.
+	await page.route('**/api/house/fitted/*', (r) =>
+		r.fulfill({ body: Buffer.from('not a room'), contentType: 'application/octet-stream' }),
+	);
+	await page.getByRole('button', { name: /retry/i }).click();
+	await expect(page.getByRole('button', { name: /retry/i })).toBeVisible();
+	await expect(page.getByText(/Swipe to look|Click to look around/)).toHaveCount(0);
+});
+
+// Drawn on demand, as the house is: an open, untouched room costs nothing, and a
+// drag still turns the view.
+test('fitted room — idle draws nothing, a drag still redraws and turns the look', async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		const w = window as unknown as { __frames: number };
+		w.__frames = 0;
+		const raf = window.requestAnimationFrame.bind(window);
+		window.requestAnimationFrame = (cb) => {
+			w.__frames++;
+			return raf(cb);
+		};
+	});
+	await mockApi(page);
+	await page.goto('/house/Kitchen/fitted');
+	await page.getByText(/Swipe to look|Click to look around/).waitFor();
+	const canvas = page.locator('canvas.canvas');
+	await page.waitForTimeout(1_000); // let the first frames settle
+	const frames = () => page.evaluate(() => (window as unknown as { __frames: number }).__frames);
+	const before = await frames();
+	await page.waitForTimeout(1_000);
+	expect(await frames()).toBeLessThan(before + 10);
+
+	const idle = await frames();
+	const look = await canvas.getAttribute('data-look');
+	const box = (await canvas.boundingBox())!;
+	await page.mouse.move(box.x + box.width * 0.7, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.7 + 120, box.y + box.height / 2, { steps: 8 });
+	await page.mouse.up();
+	await page.waitForTimeout(300);
+	expect(await frames()).toBeGreaterThan(idle + 5);
+	expect(await canvas.getAttribute('data-look')).not.toBe(look);
+	// The hint goes once the walker has looked.
+	await expect(page.getByText(/Swipe to look|Click to look around/)).toHaveCount(0);
+});
+
+test('fitted room — a browser that cannot draw it is told so, and fetches nothing @ phone width', async ({
+	page,
+}, testInfo) => {
+	// As a browser whose WebGL 2 cannot draw into half floats: the room would come
+	// out wrong, so it is not drawn. Script text, as it runs in the page.
+	await page.addInitScript(`{
+		const original = WebGL2RenderingContext.prototype.getExtension;
+		WebGL2RenderingContext.prototype.getExtension = function (name) {
+			return name.includes('color_buffer') ? null : original.call(this, name);
+		};
+	}`);
+	await mockApi(page);
+	let fetched = 0;
+	await page.route('**/api/house/fitted/*', (r) => {
+		fetched++;
+		return r.fulfill({ body: FITTED_ROOM, contentType: 'application/octet-stream' });
+	});
+	await page.goto('/house/Kitchen/fitted');
+	await page.getByText(/This browser cannot draw the room/).waitFor();
+	await expectIconFontLoaded(page);
+	await expectCleanLayout(page, testInfo);
+	expect(fetched).toBe(0);
 });

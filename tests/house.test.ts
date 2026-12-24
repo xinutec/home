@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -92,5 +92,80 @@ describe("GET /house/images/:name", () => {
 	it("reaches nothing outside images/: a name of letters, digits and dashes only", async () => {
 		for (const name of ["..%2Fpictured.json", "painting.JPG", "painting.gif", ".jpg"])
 			expect((await houseRoutes(file).request(`/house/images/${name}`)).status).toBe(404);
+	});
+});
+
+describe("GET /house/fitted", () => {
+	it("lists the rooms that have a file in fitted/ beside the scene, by name", async () => {
+		const own = mkdtempSync(join(tmpdir(), "house-fitted-"));
+		const file = join(own, "house.json");
+		mkdirSync(join(own, "fitted"));
+		for (const name of ["living.rspl", "dining.rspl", "living.rspl.new", "notes.txt", "Hall.rspl"])
+			writeFileSync(join(own, "fitted", name), Buffer.from([1]));
+		const res = await houseRoutes(file).request("/house/fitted");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ rooms: ["dining", "living"] });
+	});
+
+	it("lists none where no room has been published: no directory is no failure", async () => {
+		const own = mkdtempSync(join(tmpdir(), "house-fitted-"));
+		const res = await houseRoutes(join(own, "house.json")).request("/house/fitted");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ rooms: [] });
+	});
+});
+
+describe("GET /house/fitted/:room", () => {
+	const own = mkdtempSync(join(tmpdir(), "house-fitted-"));
+	const file = join(own, "house.json");
+	mkdirSync(join(own, "fitted"));
+	writeFileSync(join(own, "fitted", "dining.rspl"), Buffer.from([82, 83, 80, 76, 3, 0, 0, 0]));
+	mkdirSync(join(own, "fitted", "folder.rspl"));
+
+	it("serves the room's file as bytes, saying how many there are", async () => {
+		const res = await houseRoutes(file).request("/house/fitted/dining");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("application/octet-stream");
+		expect(res.headers.get("content-length")).toBe("8");
+		expect(Array.from(new Uint8Array(await res.arrayBuffer()))).toEqual([
+			82, 83, 80, 76, 3, 0, 0, 0,
+		]);
+	});
+
+	it("is fetched again only when it changed: a tag of the file, checked each time", async () => {
+		const first = await houseRoutes(file).request("/house/fitted/dining");
+		await first.arrayBuffer();
+		const tag = first.headers.get("etag");
+		expect(tag).toMatch(/^"[^"]+"$/);
+		expect(first.headers.get("cache-control")).toBe("no-cache");
+		const again = await houseRoutes(file).request("/house/fitted/dining", {
+			headers: { "if-none-match": tag ?? "" },
+		});
+		expect(again.status).toBe(304);
+		expect((await again.arrayBuffer()).byteLength).toBe(0);
+		// The same length written later is another file.
+		const path = join(own, "fitted", "dining.rspl");
+		writeFileSync(path, Buffer.from([82, 83, 80, 76, 3, 0, 0, 1]));
+		utimesSync(path, new Date(), new Date(Date.now() + 5000));
+		const changed = await houseRoutes(file).request("/house/fitted/dining", {
+			headers: { "if-none-match": tag ?? "" },
+		});
+		expect(changed.status).toBe(200);
+		expect(changed.headers.get("etag")).not.toBe(tag);
+		expect(new Uint8Array(await changed.arrayBuffer())[7]).toBe(1);
+	});
+
+	it("answers a HEAD with the file's length and tag, and no bytes", async () => {
+		const res = await houseRoutes(file).request("/house/fitted/dining", { method: "HEAD" });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-length")).toBe("8");
+		expect(res.headers.get("etag")).toMatch(/^"[^"]+"$/);
+		expect((await res.arrayBuffer()).byteLength).toBe(0);
+	});
+
+	it("answers 404 to a room with no file, and reaches nothing outside fitted/", async () => {
+		writeFileSync(join(own, "secret.rspl"), Buffer.from([1]));
+		for (const name of ["kitchen", "..%2Fsecret", "Dining", "dining.rspl", "folder", "%2E%2E"])
+			expect((await houseRoutes(file).request(`/house/fitted/${name}`)).status).toBe(404);
 	});
 });

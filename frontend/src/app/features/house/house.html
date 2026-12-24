@@ -22,6 +22,12 @@
 					<mat-icon>visibility</mat-icon>
 					{{ r }}
 				</a>
+				@if (fitted().has(r)) {
+					<a matButton="tonal" [routerLink]="['/house', r, 'fitted']">
+						<mat-icon>photo_camera</mat-icon>
+						{{ r }}, from photos
+					</a>
+				}
 			}
 		</nav>
 	}

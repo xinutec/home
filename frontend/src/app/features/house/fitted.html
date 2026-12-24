@@ -1,0 +1,41 @@
+<div class="wrap">
+	<canvas #canvas class="canvas"></canvas>
+	<div #stick class="stick" aria-hidden="true"></div>
+	@if (walking() && !moved()) {
+		<p class="hint">
+			@if (mouse) {
+				Click to look around · W A S D to walk, Shift to run
+			} @else {
+				Swipe to look · hold the left side to walk, further to run
+			}
+		</p>
+	}
+
+	@if (fps()) {
+		<p class="fps" aria-hidden="true">{{ fps() }}</p>
+	}
+
+	<div class="status">
+		@if (undrawable()) {
+			<p class="empty">
+				<mat-icon>visibility_off</mat-icon> This browser cannot draw the room: it lacks the WebGL 2
+				the picture needs.
+			</p>
+		} @else if (loading()) {
+			<mat-progress-bar
+				[mode]="progress() === undefined ? 'indeterminate' : 'determinate'"
+				[value]="progress() ?? 0"
+			/>
+		} @else if (error()) {
+			<div class="banner banner-error">
+				<mat-icon>cloud_off</mat-icon>
+				<span>Could not load the room.</span>
+				<button matButton type="button" (click)="load()">Retry</button>
+			</div>
+		} @else if (empty()) {
+			<p class="empty">
+				<mat-icon>photo_camera</mat-icon> No photos of “{{ room }}” have been made into a room yet.
+			</p>
+		}
+	</div>
+</div>

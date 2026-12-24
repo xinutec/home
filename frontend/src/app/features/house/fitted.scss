@@ -1,0 +1,8 @@
+// The canvas the room is drawn in, filling the view (`.canvas` in room.scss places
+// it). It is black of its own where nothing was photographed.
+.canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	touch-action: none;
+}

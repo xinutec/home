@@ -34,6 +34,16 @@ scene carries geometry and no labels.
 Numbering is by index in `scenes/house.json`. Use `--iso` when boxes stack: seen
 from above, a wall unit lands on the base unit under it and the numbers collide.
 
+`/house/:room/fitted` walks a room as photographed, not as measured: Gaussians
+that observe fits to photos of the room (`observe/docs/11-house-from-photos-plan.md`),
+drawn with WebGL 2 by `frontend/.../features/house/fitted*`. `/api/house/fitted`
+lists the rooms that have a file and `/api/house/fitted/:room` serves one, from
+`fitted/` beside the scene; each such room gets a second button on `/house`. A
+file is megabytes and changes with every fit, so none is committed here:
+`observe/scripts/room_publish.py` puts one on the server's volume, and
+`scenes/fitted/` is git-ignored, for a copy to look at locally. Each room is in
+its own frame, not the house's, so it is walked on its own.
+
 ## Android app
 
 A full-screen WebView onto the dashboard: [`android/README.md`](android/README.md).

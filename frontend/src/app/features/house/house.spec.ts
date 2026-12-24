@@ -44,6 +44,29 @@ describe('House load states', () => {
 		expect(cmp.error()).toBe(false);
 	});
 
+	it('asks, once the house has come, which rooms can be walked as photographed', () => {
+		const { cmp, http } = setup();
+		cmp.load();
+		http.expectOne('/api/house').flush({ height: 2.4, rooms: [], furniture: [] });
+		http.expectOne('/api/house/fitted').flush({ rooms: ['dining', 'living'] });
+		expect(cmp.fitted().has('dining')).toBe(true);
+		expect(cmp.fitted().has('kitchen')).toBe(false);
+	});
+
+	it('is the house all the same when it cannot learn which rooms are fitted', () => {
+		const { cmp, http } = setup();
+		cmp.load();
+		http.expectOne('/api/house').flush({ height: 2.4, rooms: [], furniture: [] });
+		http.expectOne('/api/house/fitted').flush('boom', { status: 500, statusText: 'Server Error' });
+		expect(cmp.error()).toBe(false);
+		expect(cmp.fitted().size).toBe(0);
+		// An answer with nothing in it is no rooms either.
+		cmp.load();
+		http.expectOne('/api/house').flush({ height: 2.4, rooms: [], furniture: [] });
+		http.expectOne('/api/house/fitted').flush(null);
+		expect(cmp.fitted().size).toBe(0);
+	});
+
 	it('retrying after an error re-fetches', () => {
 		const { cmp, http } = setup();
 		cmp.load();
